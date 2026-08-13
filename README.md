@@ -52,6 +52,7 @@ Grafana에 접속하면 **Dashboards → Ceph Bucket Usage Exporter** 대시보�
 - `exporter/` — 익스포터 소스(`main.go`)와 `Dockerfile`
 - `loadtest/` — 버킷에 대량의 오브젝트를 동시성 있게 채워 넣는 부하 테스트 도구(`main.go`)와 `Dockerfile`
 - `scripts/seed-random-objects.sh` — 소량 테스트용으로 버킷에 3중첩 프리픽스의 랜덤 오브젝트를 채워 넣는 셸 스크립트
+- `scripts/test-tenant-bucket-isolation.sh` — RGW 테넌트 단위로 버킷/사용량이 격리되는지 재현·검증하는 셸 스크립트
 - `prometheus/prometheus.yml` — 익스포터를 스크레이프하는 Prometheus 설정
 - `grafana/provisioning/` — Grafana datasource/대시보드 자동 프로비저닝 설정
 
@@ -130,6 +131,33 @@ BUCKET=test-bucket CONTAINER=ceph-demo ./scripts/seed-random-objects.sh 50
 ```
 
 수백 개 이상을 채우려면 다음 "부하 테스트" 도구를 쓰는 게 훨씬 빠릅니다(이 스크립트는 `s3cmd`로 순차 업로드하므로 대량에는 느립니다).
+
+## 테넌트/버킷 격리 검증
+
+RGW는 테넌트(tenant) 개념을 지원합니다. 유저를 특정 테넌트에 소속시켜 만들면(`radosgw-admin user create --tenant=...`), 버킷 이름의 유일성이 테넌트 단위로 격리됩니다 — 즉 서로 다른 테넌트는 완전히 동일한 이름의 버킷을 각자 가질 수 있고, 서로의 버킷에 접근할 방법이 없습니다. 버킷별 사용량은 전체 오브젝트를 리스팅할 필요 없이 `radosgw-admin bucket stats --bucket=<tenant>/<bucket>`으로 버킷 인덱스에서 바로(즉시) 조회됩니다 — 이 저장소의 익스포터가 하는 프리픽스 단위 풀스캔과 달리 비용이 오브젝트 수에 비례하지 않습니다.
+
+`scripts/test-tenant-bucket-isolation.sh`는 이를 실제로 재현/검증합니다: 테넌트 두 개(`tenantA`, `tenantB`)에 각각 유저를 만들고, **완전히 같은 이름**의 버킷(`shared-name`)을 양쪽에 만든 뒤 서로 다른 양의 데이터를 채우고, `radosgw-admin bucket stats`로 두 버킷의 사용량이 독립적으로 집계되는지 확인합니다. 여러 번 실행해도 안전합니다(유저/버킷이 이미 있으면 재사용, 업로드 파일명이 고정돼 있어 덮어쓰기만 일어남).
+
+```bash
+./scripts/test-tenant-bucket-isolation.sh
+```
+
+`CONTAINER`, `BUCKET_NAME`, `TENANT_A`, `TENANT_B`, `USER_A`, `USER_B` 환경 변수로 이름을 바꿀 수 있습니다.
+
+```bash
+BUCKET_NAME=my-bucket TENANT_A=orgA TENANT_B=orgB ./scripts/test-tenant-bucket-isolation.sh
+```
+
+실행 결과 예시:
+
+```
+[tenantA/shared-name]
+  owner: tenantA$alice  num_objects: 3  size_actual: 36864
+[tenantB/shared-name]
+  owner: tenantB$bob  num_objects: 5  size_actual: 102400
+```
+
+같은 버킷 이름인데도 `owner`와 사용량이 완전히 분리되어 조회되는 것을 확인할 수 있습니다.
 
 업로드 후 다음 스캔 주기(기본 30초)가 지나면 `/metrics`와 Grafana에 반영됩니다.
 
