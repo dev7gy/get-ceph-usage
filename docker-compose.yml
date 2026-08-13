@@ -1,0 +1,73 @@
+services:
+  ceph-demo:
+    image: quay.io/ceph/demo:latest-reef
+    container_name: ceph-demo
+    environment:
+      - MON_IP=127.0.0.1
+      - CEPH_PUBLIC_NETWORK=0.0.0.0/0
+      - NETWORK_AUTO_DETECT=4
+      - RGW_NAME=ceph-demo
+      - CEPH_DEMO_UID=exporter
+      - CEPH_DEMO_ACCESS_KEY=devaccesskey
+      - CEPH_DEMO_SECRET_KEY=devsecretkey
+      - CEPH_DEMO_BUCKET=test-bucket
+      - DEBUG=verbose
+    ports:
+      - "8080:8080"
+    volumes:
+      - ceph-data:/var/lib/ceph
+
+  exporter:
+    build: ./exporter
+    container_name: ceph-usage-exporter
+    environment:
+      - CEPH_S3_ENDPOINT=http://ceph-demo:8080
+      - CEPH_S3_ACCESS_KEY=devaccesskey
+      - CEPH_S3_SECRET_KEY=devsecretkey
+      - CEPH_S3_BUCKET=test-bucket
+    ports:
+      - "9090:9090"
+    depends_on:
+      - ceph-demo
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ceph-usage-prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9091:9090"
+    depends_on:
+      - exporter
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ceph-usage-grafana
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Editor
+      - GF_AUTH_DISABLE_LOGIN_FORM=true
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+  loadtest:
+    build: ./loadtest
+    profiles: ["loadtest"]
+    environment:
+      - CEPH_S3_ENDPOINT=http://ceph-demo:8080
+      - CEPH_S3_ACCESS_KEY=devaccesskey
+      - CEPH_S3_SECRET_KEY=devsecretkey
+      - CEPH_S3_BUCKET=test-bucket
+    depends_on:
+      - ceph-demo
+
+volumes:
+  ceph-data:
+  prometheus-data:
+  grafana-data:

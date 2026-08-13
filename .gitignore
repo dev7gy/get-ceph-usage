@@ -1,0 +1,13 @@
+# OS
+.DS_Store
+
+# Editors
+*.swp
+
+# Go build artifacts (Docker builds generate go.sum/binaries inside the image, not on host)
+/exporter/ceph-usage-exporter
+/loadtest/ceph-usage-loadtest
+
+# Local overrides / secrets
+docker-compose.override.yml
+.env
